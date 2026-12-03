@@ -1,5 +1,4 @@
 import math
-import warnings
 
 import pytest
 
@@ -251,6 +250,7 @@ def test_a_crashed_run_has_no_value_for_an_evaluator_with_no_worst_end():
     ]
     train = score("c1", records, criteria, SPLITS).train
     assert train.objective_by_run["a"] == [pytest.approx((1.0 - 0.2) / 2), None]
+    assert "a" not in train.objective_by_case  # its crash is unmeasured, not averaged away
     assert train.metrics_by_case["a"]["Stars"] == pytest.approx(3.0)  # the crash scores Stars at its worst end
     assert "Open" not in train.metrics_by_case["b"]
     assert not train.is_eligible  # case b has no Open value
@@ -260,6 +260,7 @@ def test_a_crashed_run_has_no_value_for_an_evaluator_with_no_worst_end():
     )
     train = score("c1", records, numbered, SPLITS).train
     assert train.objective_by_run["b"] == [pytest.approx((0.0 - 0.1) / 2), None]
+    assert train.objective_by_case["a"] == pytest.approx(((1.0 - 0.2) / 2 + (0.0 - 0.1) / 2) / 2)
     assert train.is_eligible
 
 
@@ -448,7 +449,7 @@ def test_a_pareto_takes_an_unbounded_metric_s_scale_from_the_baseline():
         criteria.set_baseline_scales([record("a", 0, tokens=50)])
 
 
-def test_a_baseline_scale_is_the_mean_s_magnitude_or_one_when_it_is_zero():
+def test_a_baseline_scale_is_the_mean_s_magnitude_and_a_mean_of_zero_raises():
     registry = MetricRegistry({"Stars": (1.0, 5.0), "Open": (None, None), "Gain": (None, None)})
     criteria = Criteria(Pareto(Maximize("Stars"), Maximize("Open"), Maximize("Gain")), [], registry)
     assert criteria.baseline_scaled_metrics == ("Open", "Gain")
@@ -456,30 +457,27 @@ def test_a_baseline_scale_is_the_mean_s_magnitude_or_one_when_it_is_zero():
         record("a", scores={"Stars": 3.0, "Open": -4.0, "Gain": 0.0}),
         record("b", scores={"Stars": 3.0, "Open": NA}),
     ]
-    with pytest.warns(
-        UserWarning, match="Gain's mean on the baseline's train cases is 0, so its scale in the Pareto is 1"
-    ):
+    with pytest.raises(ValueError, match=r"Gain's mean on the baseline's train cases is 0, .* give it a scale="):
         criteria.set_baseline_scales(records)
-    assert criteria.baseline_scales == {"Open": 4.0, "Gain": 1.0}  # Open: |-4|, case b being N/A
+    assert criteria.baseline_scales == {}  # nothing set, so a fixed baseline can set them
+    records[0] = record("a", scores={"Stars": 3.0, "Open": -4.0, "Gain": 2.0})
+    criteria.set_baseline_scales(records)
+    assert criteria.baseline_scales == {"Open": 4.0, "Gain": 2.0}  # Open: |-4|, case b being N/A
     value = criteria.objective_value({"Stars": 5.0, "Open": 2.0, "Gain": 3.0})
-    assert value == pytest.approx((1.0 + 2.0 / 4 + 3.0 / 1) / 3)
+    assert value == pytest.approx((1.0 + 2.0 / 4 + 3.0 / 2) / 3)
 
 
-def test_a_baseline_mean_of_zero_up_to_float_noise_gives_one():
+@pytest.mark.parametrize("values", [(0.1, 0.2, -0.3), (1.0, -1.0 + 3e-9, 0.0)])
+def test_a_baseline_mean_near_zero_next_to_its_case_means_raises(values):
     criteria = Criteria(Pareto(Maximize("Stars"), Maximize("Open")), [], UNBOUNDED)
-    records = [record(case, scores={"Stars": 3.0, "Open": v}) for case, v in (("a", 0.1), ("b", 0.2), ("c", -0.3))]
-    with pytest.warns(
-        UserWarning, match=r"Open's mean on the baseline's train cases is [0-9.e-]+, so its scale .* is 1"
-    ):
+    records = [record(case, scores={"Stars": 3.0, "Open": v}) for case, v in zip("abc", values, strict=True)]
+    with pytest.raises(ValueError, match=r"Open's mean on the baseline's train cases is [0-9.e-]+, so it can't"):
         criteria.set_baseline_scales(records)
-    assert criteria.baseline_scales == {"Open": 1.0}
 
 
-def test_a_baseline_scale_with_no_value_is_one_without_a_warning():
+def test_a_baseline_scale_with_no_value_is_one():
     criteria = Criteria(Pareto(Maximize("Stars"), Maximize("Open")), [], UNBOUNDED)
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        criteria.set_baseline_scales([record("a", scores={"Stars": 3.0, "Open": NA})])
+    criteria.set_baseline_scales([record("a", scores={"Stars": 3.0, "Open": NA})])
     assert criteria.baseline_scales == {"Open": 1.0}
 
 

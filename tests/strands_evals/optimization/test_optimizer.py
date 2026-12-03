@@ -3192,6 +3192,19 @@ async def test_the_baseline_sets_the_scale_a_pareto_leaves_to_it(tmp_path):
     event = _events(optimizer)[-1]
     assert event["event"] == "score" and event["baseline_scales"] == {"Cost": 3.0}
     assert all(v == pytest.approx(-0.5) for runs in event["objective_by_run"].values() for v in runs)
+    # A baseline mean of 0 (Temperature, unbounded here, at the baseline's 0.0) can't be a scale: the setup stops.
+    unbounded = Temperature()
+    unbounded.score_range = (None, None)
+    zero = _quiet(
+        experiment=_experiment(evaluators=[unbounded, Cost()]),
+        base_dir=tmp_path / "zero",
+        rollout_fn=_temperature_rollout,
+        objective=Pareto(Maximize("Temperature"), Minimize("Cost")),
+    )
+    with pytest.raises(ValueError, match="Temperature's mean on the baseline's train cases is 0"):
+        await zero.run_async()
+    stop = _events(zero)[-1]
+    assert (stop["event"], stop["reason"]) == ("stop", "setup") and "scale=" in stop["message"]
 
 
 @pytest.mark.parametrize("where", ["during setup", "mid-iteration"])

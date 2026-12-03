@@ -513,7 +513,8 @@ class Optimizer:
                 `proposer_error` event and no `stop` event, so `Optimizer.resume` continues it as it would a
                 killed run.
             ValueError: Another optimizer holds one of the search's proposers; checked before the run directory is
-                created or a `resume` event written.
+                created or a `resume` event written. Or a `Pareto` metric without `scale=` has a baseline mean of
+                0, after a `stop` event with reason `"setup"`.
         """
         try:
             await self._start()
@@ -1950,7 +1951,11 @@ class Optimizer:
         )
         self._budget.spend(rollouts)
         if sets_scales:
-            self._criteria.set_baseline_scales(records)
+            try:
+                self._criteria.set_baseline_scales(records)
+            except ValueError as error:  # a baseline mean of 0 can't be a scale: stop as any other setup failure
+                self._run.events.append("stop", reason="setup", message=str(error))
+                raise
         scores = getattr(score(candidate.id, records, self._criteria, self._case_split), split)
         assert scores is not None  # every requested trial has a record on this split
         self._records.setdefault(candidate.id, {}).update({(r.case_name, r.run_index): r for r in records})
