@@ -19,7 +19,7 @@ on:
         type: choice
         options: [patch, minor, major]
       version:
-        description: 'Explicit version override, e.g. 1.4.0 (no leading v, no prefix).'
+        description: 'Optional version override, e.g. 1.4.0 (no leading v, no prefix).'
         required: false
         default: ''
         type: string
